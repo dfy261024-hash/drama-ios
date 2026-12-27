@@ -124,7 +124,9 @@ export function useCameraGuidance(cameraRef: React.RefObject<CameraView>, onCapt
           if (mounted.current && !enabledRef.current) {
             setTuningMessage(caps.native
               ? `当前镜头不支持「${style}」滤镜参数`
-              : '当前安装包未包含相机参数模块，请使用含 camera-tuning 的构建');
+              : Platform.OS === 'ios'
+                ? '系统自动色彩 · iOS 版不支持手动白平衡与对比度'
+                : '当前安装包未包含相机参数模块，请使用含 camera-tuning 的构建');
           }
           return;
         }
@@ -197,7 +199,11 @@ export function useCameraGuidance(cameraRef: React.RefObject<CameraView>, onCapt
           const capabilities = await readCameraCapabilities(contextRef.current.facing);
           if (signal.aborted) throw new Error('取样已取消');
           commitContext({ ...contextRef.current, capabilities });
-          setTuningMessage(capabilities.native ? '系统色彩 · 按镜头能力调整' : '系统色彩 · 当前安装包不支持手动参数');
+          setTuningMessage(capabilities.native
+            ? '系统色彩 · 按镜头能力调整'
+            : Platform.OS === 'ios'
+              ? '系统自动色彩 · iOS 版不支持手动白平衡与对比度'
+              : '系统色彩 · 当前安装包不支持手动参数');
           return await captureAnalysisSample(cameraRef.current, queue.current, signal, contextRef.current.zoom, aspectRef.current);
         }
         finally { samplingRef.current = false; if (mounted.current) setSampling(false); }
@@ -413,6 +419,21 @@ export function useCameraGuidance(cameraRef: React.RefObject<CameraView>, onCapt
     readyRef.current = true; setReady(true);
     applyStylePreset(contextRef.current.style, contextRef.current.facing);
   }
+  // iOS 上 CameraView 的就绪事件可能在 JS 挂上 onCameraReady 之前就已经触发，
+  // 结果界面永远停在“正在等待镜头就绪”。预览已可见说明相机会话其实已启动，
+  // 这里加一个兜底：一段时间没收到事件就按就绪处理（失败仍由 onMountError 接管）。
+  useEffect(() => {
+    if (ready) return;
+    const timer = setTimeout(() => {
+      if (mounted.current && !readyRef.current) {
+        finishSwitch();
+        stableAfter.current = Date.now() + GUIDANCE_SETTLE_MS;
+        readyRef.current = true; setReady(true);
+        applyStylePreset(contextRef.current.style, contextRef.current.facing);
+      }
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [ready]);
   function cameraError() {
     if (!mounted.current || !activeRef.current) return;
     finishSwitch(); cancelZoom(); resetStep(); readyRef.current = false; setReady(false);
